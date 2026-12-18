@@ -1,7 +1,9 @@
 
+
 import express from "express";
 
 const app = express();
+
 app.use(express.json({ limit: "1mb" }));
 app.use(express.static("public"));
 
@@ -10,32 +12,41 @@ const API_KEY = process.env.GROQ_API_KEY;
 const MODEL = process.env.GROQ_MODEL || "llama-3.3-70b-versatile";
 
 app.get("/api/health", (_req, res) => {
-  res.json({ ok: true, aiConfigured: Boolean(API_KEY) });
+  res.json({
+    ok: true,
+    aiConfigured: Boolean(API_KEY)
+  });
 });
 
 app.post("/api/chat", async (req, res) => {
   try {
     if (!API_KEY) {
       return res.status(503).json({
-        error: "GROQ_API_KEY sunucu ayarlarında bulunamadı."
+        error: "GROQ_API_KEY Render ayarlarında bulunamadı."
       });
     }
 
     const messages = req.body?.messages;
 
-    if (!Array.isArray(messages) || !messages.length) {
-      return res.status(400).json({ error: "Mesaj bulunamadı." });
+    if (!Array.isArray(messages) || messages.length === 0) {
+      return res.status(400).json({
+        error: "Mesaj bulunamadı."
+      });
     }
 
-    const safeMessages = messages.slice(-12).map((m) => ({
-      role: m?.role === "assistant" ? "assistant" : "user",
-      content: typeof m?.content === "string"
+    const safeMessages = messages.slice(-12).map((m) => {
+      const role = m?.role === "assistant" ? "assistant" : "user";
+      const content = typeof m?.content === "string"
         ? m.content.slice(0, 4000)
-        : ""
-    })).filter(m => m.content.trim());
+        : "";
 
-    if (!safeMessages.length ||
-        safeMessages[safeMessages.length - 1].role !== "user") {
+      return { role, content };
+    }).filter((m) => m.content.trim().length > 0);
+
+    if (
+      !safeMessages.length ||
+      safeMessages[safeMessages.length - 1].role !== "user"
+    ) {
       return res.status(400).json({
         error: "Son mesaj kullanıcı mesajı olmalı."
       });
@@ -58,7 +69,8 @@ app.post("/api/chat", async (req, res) => {
             },
             ...safeMessages
           ],
-          max_tokens: 700
+          max_tokens: 700,
+          temperature: 0.7
         })
       }
     );
@@ -67,24 +79,31 @@ app.post("/api/chat", async (req, res) => {
 
     if (!response.ok) {
       console.error("Groq API error:", data);
+
       return res.status(response.status).json({
-        error: data?.error?.message || "Groq servisi cevap vermedi."
+        error: data?.error?.message ||
+          "Groq yapay zekâ servisi cevap vermedi."
       });
     }
 
-    const answer = data.choices?.[0]?.message?.content?.trim();
+    const answer =
+      data.choices?.[0]?.message?.content?.trim();
 
     if (!answer) {
       return res.status(502).json({
-        error: "Yapay zekâdan cevap alınamadı."
+        error: "Yapay zekâdan okunabilir cevap gelmedi."
       });
     }
 
-    res.json({ answer, model: MODEL });
+    return res.json({
+      answer,
+      model: MODEL
+    });
 
   } catch (error) {
-    console.error("ALYA error:", error);
-    res.status(500).json({
+    console.error("ALYA server error:", error);
+
+    return res.status(500).json({
       error: "Sunucu hatası. Biraz sonra tekrar dene."
     });
   }
