@@ -1,54 +1,346 @@
+
 <!doctype html>
 <html lang="tr">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#08111f"><title>ALYA TRADER AI 1.0</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#08111f">
+<title>ALYA TRADER AI 2.0</title>
 <style>
-:root{color-scheme:dark;--bg:#08111f;--panel:#101d30;--line:#22344d;--muted:#9db0c8;--blue:#46c5ff}
-*{box-sizing:border-box}body{margin:0;background:linear-gradient(145deg,#07101d,#0b1830);color:#eef6ff;font:15px system-ui, sans-serif}
-main{max-width:1050px;margin:auto;padding:24px 16px 50px}.top{display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap}
-h1{margin:0;font-size:25px}.sub,.muted{color:var(--muted)}.pill{border:1px solid #8a6a2b;color:#ffd27a;padding:7px 11px;border-radius:30px;font-size:12px}
-.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:22px}.card{background:#101d30;border:1px solid var(--line);border-radius:15px;padding:17px;min-width:0}
-.label{color:var(--muted);font-size:12px}.value{font-size:23px;font-weight:700;margin-top:8px;overflow-wrap:anywhere}
-.panel{margin-top:14px}.signal{font-size:21px;font-weight:800}.blue{color:var(--blue)}.green{color:#62dfa0}.red{color:#ff8585}
-button{background:#167cb4;color:white;border:0;padding:11px 16px;border-radius:10px;font-weight:700}
-.notice{border-left:3px solid #e8b84f;padding:10px 13px;background:#211d14;color:#f4d89a;border-radius:7px;margin-top:18px;font-size:13px}
-ul{padding-left:20px;color:var(--muted);line-height:1.8}footer{margin-top:22px;color:var(--muted);font-size:12px}
-@media(max-width:700px){.grid{grid-template-columns:repeat(2,1fr)}main{padding:18px 12px}.value{font-size:20px}}
+:root{
+  color-scheme:dark;
+  --bg:#08111f;
+  --panel:#101d30;
+  --line:#22344d;
+  --muted:#9db0c8;
+  --blue:#46c5ff;
+  --green:#62dfa0;
+  --red:#ff8585;
+}
+*{box-sizing:border-box}
+body{
+  margin:0;
+  background:linear-gradient(145deg,#07101d,#0b1830);
+  color:#eef6ff;
+  font:15px system-ui,sans-serif;
+}
+main{max-width:1100px;margin:auto;padding:24px 16px 50px}
+.top{
+  display:flex;justify-content:space-between;
+  gap:12px;align-items:center;flex-wrap:wrap
+}
+h1{margin:0;font-size:25px}
+h2{font-size:19px;margin:0 0 15px}
+h3{margin-top:0}
+.sub,.muted{color:var(--muted)}
+.pill{
+  border:1px solid #8a6a2b;color:#ffd27a;
+  padding:7px 11px;border-radius:30px;font-size:12px
+}
+.grid{
+  display:grid;grid-template-columns:repeat(4,1fr);
+  gap:12px;margin-top:22px
+}
+.card{
+  background:var(--panel);border:1px solid var(--line);
+  border-radius:15px;padding:17px;min-width:0
+}
+.label{color:var(--muted);font-size:12px}
+.value{font-size:23px;font-weight:700;margin-top:8px;overflow-wrap:anywhere}
+.panel{margin-top:14px}
+.signal{font-size:23px;font-weight:800;margin-top:8px}
+.blue{color:var(--blue)}
+.green{color:var(--green)}
+.red{color:var(--red)}
+.controls{
+  display:flex;gap:10px;flex-wrap:wrap;
+  align-items:center;margin:15px 0
+}
+select,button{
+  background:#172943;color:white;border:1px solid #35516f;
+  padding:11px 13px;border-radius:10px;font-size:14px
+}
+button{
+  background:#167cb4;border:0;font-weight:700;cursor:pointer
+}
+button:disabled{opacity:.5;cursor:wait}
+.table-wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;min-width:650px}
+th,td{
+  padding:12px 10px;text-align:left;
+  border-bottom:1px solid var(--line);white-space:nowrap
+}
+th{color:var(--muted);font-size:12px}
+td{font-size:14px}
+.coin{font-weight:700}
+.badge{
+  display:inline-block;padding:5px 9px;
+  border-radius:7px;font-weight:800;font-size:12px
+}
+.badge.al{background:#123d31;color:var(--green)}
+.badge.sat{background:#48252c;color:var(--red)}
+.badge.bekle{background:#1b3048;color:var(--blue)}
+.notice{
+  border-left:3px solid #e8b84f;padding:10px 13px;
+  background:#211d14;color:#f4d89a;
+  border-radius:7px;margin-top:18px;font-size:13px
+}
+footer{margin-top:22px;color:var(--muted);font-size:12px}
+@media(max-width:700px){
+  .grid{grid-template-columns:repeat(2,1fr)}
+  main{padding:18px 12px}
+  .value{font-size:20px}
+}
 </style>
 </head>
-<body><main>
-<div class="top"><div><h1>ALYA TRADER AI <span class="blue">1.0</span></h1><div class="sub">Piyasa takip ve sanal işlem prototipi</div></div><span class="pill">● PAPER MODE · GERÇEK İŞLEM KAPALI</span></div>
-<div class="grid">
- <section class="card"><div class="label">BTC / USDT</div><div class="value" id="price">—</div><div class="muted" id="change">Veri bekleniyor</div></section>
- <section class="card"><div class="label">RSI (14)</div><div class="value" id="rsi">—</div><div class="muted">Momentum göstergesi</div></section>
- <section class="card"><div class="label">EMA 9 / EMA 21</div><div class="value" id="ema">—</div><div class="muted">Trend göstergeleri</div></section>
- <section class="card"><div class="label">Hacim oranı</div><div class="value" id="volume">—</div><div class="muted">Son mum / ortalama</div></section>
+<body>
+<main>
+
+<div class="top">
+  <div>
+    <h1>ALYA TRADER AI <span class="blue">2.0</span></h1>
+    <div class="sub">Canlı piyasa takip ve sanal işlem platformu</div>
+  </div>
+  <span class="pill">● PAPER MODE · GERÇEK İŞLEM KAPALI</span>
 </div>
-<section class="card panel"><div class="label">ALYA SİNYALİ</div><div class="signal" id="signal">Veri bekleniyor…</div><p class="muted" id="explanation">Piyasa verisi yükleniyor.</p><button onclick="loadMarket()">Yenile</button></section>
-<section class="card panel"><h3>Haber ve FED izleme</h3><p class="muted" id="news">Haber kaynağı henüz bağlanmadı. Bu sürüm haberleri taramaz ve haber kaynaklı işlem yapmaz.</p><ul><li>Sonraki aşama: FED takvimi ve açıklamaları</li><li>Sonraki aşama: Kripto haberleri ve kaynak doğrulama</li><li>Sonraki aşama: Haber etkisi + grafik teyidi</li></ul></section>
-<div class="notice">Önemli: Bu prototip yalnızca herkese açık Binance piyasa verisini okur. API anahtarı istemez, emir göndermez ve gerçek para kullanmaz. Sinyaller deneysel göstergelerdir; kazanç garantisi yoktur.</div>
+
+<section class="card panel">
+  <h2>Piyasa kontrolü</h2>
+  <div class="controls">
+    <select id="symbol">
+      <option value="BTCUSDT">BTC / USDT</option>
+      <option value="ETHUSDT">ETH / USDT</option>
+      <option value="BNBUSDT">BNB / USDT</option>
+      <option value="SOLUSDT">SOL / USDT</option>
+      <option value="XRPUSDT">XRP / USDT</option>
+    </select>
+
+    <select id="interval">
+      <option value="5m">5 dakika</option>
+      <option value="15m" selected>15 dakika</option>
+      <option value="1h">1 saat</option>
+      <option value="4h">4 saat</option>
+      <option value="1d">1 gün</option>
+    </select>
+
+    <button id="marketButton" onclick="loadMarket()">Verileri yenile</button>
+  </div>
+</section>
+
+<div class="grid">
+  <section class="card">
+    <div class="label" id="coinLabel">BTC / USDT</div>
+    <div class="value" id="price">—</div>
+    <div class="muted" id="change">Veri bekleniyor</div>
+  </section>
+
+  <section class="card">
+    <div class="label">RSI (14)</div>
+    <div class="value" id="rsi">—</div>
+    <div class="muted">Momentum göstergesi</div>
+  </section>
+
+  <section class="card">
+    <div class="label">EMA 9 / EMA 21</div>
+    <div class="value" id="ema">—</div>
+    <div class="muted">Trend göstergeleri</div>
+  </section>
+
+  <section class="card">
+    <div class="label">Hacim oranı</div>
+    <div class="value" id="volume">—</div>
+    <div class="muted">Son mum / ortalama</div>
+  </section>
+</div>
+
+<section class="card panel">
+  <div class="label">ALYA SİNYALİ</div>
+  <div class="signal blue" id="signal">Veri bekleniyor…</div>
+  <p class="muted" id="explanation">Piyasa verisi yükleniyor.</p>
+</section>
+
+<section class="card panel">
+  <div class="top">
+    <div>
+      <h2>Canlı coin tarayıcı</h2>
+      <div class="muted" id="scanInfo">Piyasa taraması bekleniyor…</div>
+    </div>
+    <button id="scanButton" onclick="loadScan()">Taramayı yenile</button>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>COIN</th>
+          <th>FİYAT</th>
+          <th>DEĞİŞİM</th>
+          <th>RSI</th>
+          <th>HACİM</th>
+          <th>SİNYAL</th>
+        </tr>
+      </thead>
+      <tbody id="scanResults">
+        <tr><td colspan="6" class="muted">Coinler yükleniyor…</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="card panel">
+  <h3>Haber ve FED izleme</h3>
+  <p class="muted" id="news">
+    Haber kaynağı henüz bağlanmadı. Bu sürüm haber taraması yapmaz.
+  </p>
+  <ul class="muted">
+    <li>Sonraki aşama: FED takvimi ve açıklamaları</li>
+    <li>Sonraki aşama: Kripto haberleri ve kaynak doğrulama</li>
+    <li>Sonraki aşama: Haber etkisi ve grafik teyidi</li>
+  </ul>
+</section>
+
+<div class="notice">
+  Önemli: ALYA OKX üzerinden herkese açık piyasa verilerini okur.
+  API anahtarı istemez ve gerçek emir göndermez.
+  Sinyaller deneysel teknik göstergelerdir; kazanç garantisi yoktur.
+</div>
+
 <footer id="status">Bağlantı kontrol ediliyor…</footer>
+
 </main>
+
 <script>
-const fmt = n => Number(n).toLocaleString("en-US",{maximumFractionDigits:2});
-async function loadMarket(){
- const status=document.getElementById("status");
- status.textContent="Piyasa verisi alınıyor…";
- try{
-  const r=await fetch("/api/market"); const d=await r.json();
-  if(!r.ok) throw new Error(d.detail||d.error||"Veri alınamadı");
-  document.getElementById("price").textContent="$"+fmt(d.price);
-  document.getElementById("change").textContent=(d.changePct>=0?"+":"")+d.changePct.toFixed(2)+"% · "+d.interval;
-  document.getElementById("rsi").textContent=d.rsi===null?"—":d.rsi.toFixed(1);
-  document.getElementById("ema").textContent=fmt(d.ema9)+" / "+fmt(d.ema21);
-  document.getElementById("volume").textContent=d.volumeRatio.toFixed(2)+"×";
-  const s=document.getElementById("signal");
-  s.textContent=d.signal==="BUY_CANDIDATE"?"ALIM ADAYI":d.signal==="SELL_CANDIDATE"?"SATIŞ ADAYI":"BEKLE";
-  s.className="signal "+(d.signal==="BUY_CANDIDATE"?"green":d.signal==="SELL_CANDIDATE"?"red":"blue");
-  document.getElementById("explanation").textContent=d.explanation;
-  status.textContent="Canlı piyasa verisi alındı · "+new Date().toLocaleTimeString("tr-TR")+" · "+d.symbol+" · Gerçek işlem kapalı";
- }catch(e){status.textContent="Bağlantı hatası: "+e.message}
+const $ = id => document.getElementById(id);
+
+const fmt = n => Number(n).toLocaleString("en-US",{
+  maximumFractionDigits:8
+});
+
+function signalBadge(signal){
+  const type = signal === "AL" ? "al" :
+               signal === "SAT" ? "sat" : "bekle";
+
+  return `<span class="badge ${type}">${signal}</span>`;
 }
-loadMarket(); setInterval(loadMarket,60000);
-</script></body></html>
+
+async function loadMarket(){
+  const button = $("marketButton");
+  button.disabled = true;
+  $("status").textContent = "Piyasa verisi alınıyor…";
+
+  const symbol = $("symbol").value;
+  const interval = $("interval").value;
+
+  try{
+    const r = await fetch(
+      `/api/market?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}`
+    );
+
+    const d = await r.json();
+    if(!r.ok) throw new Error(d.detail || d.error || "Veri alınamadı.");
+
+    $("coinLabel").textContent = symbol.replace("USDT"," / USDT");
+    $("price").textContent = "$" + fmt(d.price);
+    $("change").textContent =
+      (d.changePct >= 0 ? "+" : "") +
+      d.changePct.toFixed(2) + "% · " + d.interval;
+
+    $("rsi").textContent = d.rsi == null ? "—" : d.rsi.toFixed(1);
+    $("ema").textContent = fmt(d.ema9) + " / " + fmt(d.ema21);
+    $("volume").textContent = d.volumeRatio.toFixed(2) + "×";
+
+    const s = $("signal");
+    s.textContent = d.signal;
+    s.className = "signal " +
+      (d.signal === "AL" ? "green" :
+       d.signal === "SAT" ? "red" : "blue");
+
+    $("explanation").textContent = d.explanation;
+
+    $("status").textContent =
+      "OKX bağlantısı başarılı · " +
+      new Date().toLocaleTimeString("tr-TR") +
+      " · " + symbol + " · Gerçek işlem kapalı";
+
+  }catch(e){
+    $("status").textContent = "Piyasa hatası: " + e.message;
+  }finally{
+    button.disabled = false;
+  }
+}
+
+async function loadScan(){
+  const button = $("scanButton");
+  button.disabled = true;
+  $("scanInfo").textContent = "10 coin taranıyor…";
+
+  const interval = $("interval").value;
+
+  try{
+    const r = await fetch(
+      `/api/scan?interval=${encodeURIComponent(interval)}`
+    );
+
+    const d = await r.json();
+    if(!r.ok) throw new Error(d.detail || d.error || "Tarama yapılamadı.");
+
+    const body = $("scanResults");
+    body.replaceChildren();
+
+    if(!d.results || d.results.length === 0){
+      body.innerHTML =
+        '<tr><td colspan="6">Sonuç bulunamadı.</td></tr>';
+    }else{
+      d.results.forEach(item => {
+        const tr = document.createElement("tr");
+
+        const values = [
+          item.symbol,
+          "$" + fmt(item.price),
+          (item.changePct >= 0 ? "+" : "") +
+            item.changePct.toFixed(2) + "%",
+          item.rsi.toFixed(1),
+          item.volumeRatio.toFixed(2) + "×"
+        ];
+
+        values.forEach((value,index) => {
+          const td = document.createElement("td");
+          td.textContent = value;
+          if(index === 0) td.className = "coin";
+          tr.appendChild(td);
+        });
+
+        const signalCell = document.createElement("td");
+        signalCell.innerHTML = signalBadge(item.signal);
+        tr.appendChild(signalCell);
+
+        body.appendChild(tr);
+      });
+    }
+
+    $("scanInfo").textContent =
+      d.scanned + " / " + d.requested +
+      " coin tarandı · " +
+      new Date(d.updatedAt).toLocaleTimeString("tr-TR");
+
+  }catch(e){
+    $("scanInfo").textContent = "Tarama hatası: " + e.message;
+  }finally{
+    button.disabled = false;
+  }
+}
+
+$("symbol").addEventListener("change",loadMarket);
+$("interval").addEventListener("change",() => {
+  loadMarket();
+  loadScan();
+});
+
+loadMarket();
+loadScan();
+
+setInterval(loadMarket,60000);
+setInterval(loadScan,60000);
+</script>
+</body>
+</html>
