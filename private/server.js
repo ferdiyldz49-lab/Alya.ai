@@ -213,6 +213,170 @@ app.get("/api/market", async (req, res) => {
   }
 });
 
+app.get("/api/scan", async (req, res) => {
+  try {
+    const interval = String(req.query.interval || "15m");
+
+    if (!intervals[interval]) {
+      return res.status(400).json({
+        error: "Desteklenmeyen zaman aralığı."
+      });
+    }
+
+    // OKX üzerindeki spot USDT paritelerini al.
+    const tickerUrl = new URL(
+      "https://www.okx.com/api/v5/market/tickers"
+    );
+    tickerUrl.searchParams.set("instType", "SPOT");
+
+    const tickerResponse = await fetch(tickerUrl, {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12000)
+    });
+
+    if (!tickerResponse.ok) {
+      throw new Error("OKX coin listesi alınamadı.");
+    }
+
+    const tickerResult = await tickerResponse.json();
+
+    if (tickerResult.code !== "0") {
+      throw new Error("OKX ticker hatası.");
+    }
+
+    const excluded = [
+      "USDC", "USDT", "DAI", "FDUSD",
+      "TUSD", "USDE", "USDS"
+    ];
+
+    const tickers = tickerResult.data
+      .filter(t => {
+        const parts = t.instId.split("-");
+        return parts.length === 2 &&
+          parts[1] === "USDT" &&
+          !excluded.includes(parts[0]) &&
+          Number(t.volCcy24h) > 0;
+      })
+      .sort((a, b) =>
+        Number(b.volCcy24h) - Number(a.volCcy24h)
+      )
+      .slice(0, 10);
+
+    // En yüksek hacimli 10 coini analiz et.
+    const scans = await Promise.allSettled(
+      tickers.map(async ticker => {
+        const url = new URL(
+          "https://www.okx.com/api/v5/market/candles"
+        );
+
+        url.search = new URLSearchParams({
+          instId: ticker.instId,
+          bar: intervals[interval],
+          limit: "100"
+        });
+
+        const response = await fetch(url, {
+          headers: { Accept: "application/json" },
+          signal: AbortSignal.timeout(12000)
+        });
+
+        if (!response.ok) {
+          throw new Error("Mum verisi alınamadı.");
+        }
+
+        const result = await response.json();
+
+        if (result.code !== "0" ||
+            !Array.isArray(result.data) ||
+            result.data.length < 30) {
+          throw new Error("Yetersiz mum verisi.");
+        }
+
+        const candles = result.data.reverse();
+        const closes = candles.map(c => Number(c[4]));
+        const volumes = candles.map(c => Number(c[5]));
+
+        const price = closes.at(-1);
+        const previous = closes.at(-2);
+        const ema9 = ema(closes, 9);
+        const ema21 = ema(closes, 21);
+        const currentRsi = rsi(closes);
+
+        const avgVolume = volumes
+          .slice(-21, -1)
+          .reduce((a, b) => a + b, 0) / 20;
+
+        const volumeRatio = avgVolume
+          ? volumes.at(-1) / avgVolume
+          : 0;
+
+        const changePct =
+          ((price - previous) / previous) * 100;
+
+        let signal = "BEKLE";
+        let explanation = "Net sinyal oluşmadı.";
+
+        if (
+          ema9 > ema21 &&
+          currentRsi >= 50 &&
+          currentRsi < 70 &&
+          volumeRatio > 0.8
+        ) {
+          signal = "AL";
+          explanation = "Yükseliş trendi ve hacim desteği.";
+        } else if (
+          ema9 < ema21 &&
+          currentRsi < 50
+        ) {
+          signal = "SAT";
+          explanation = "Düşüş trendi tespit edildi.";
+        }
+
+        return {
+          symbol: ticker.instId.replace("-", ""),
+          price,
+          changePct,
+          rsi: currentRsi,
+          ema9,
+          ema21,
+          volumeRatio,
+          signal,
+          explanation,
+          volume24h: Number(ticker.volCcy24h)
+        };
+      })
+    );
+
+    const results = scans
+      .filter(item => item.status === "fulfilled")
+      .map(item => item.value)
+      .sort((a, b) => {
+        const rank = { AL: 0, SAT: 1, BEKLE: 2 };
+        return rank[a.signal] - rank[b.signal];
+      });
+
+    res.json({
+      ok: true,
+      provider: "OKX",
+      interval,
+      scanned: results.length,
+      requested: tickers.length,
+      results,
+      updatedAt: new Date().toISOString(),
+      mode: "paper-only",
+      liveTrading: false
+    });
+
+  } catch (error) {
+    console.error("ALYA SCAN ERROR:", error.message);
+
+    res.status(502).json({
+      error: "Coin taraması yapılamadı.",
+      detail: error.message
+    });
+  }
+});
+
 app.get("/api/news-status", (_req, res) => {
   res.json({
     configured: false,
