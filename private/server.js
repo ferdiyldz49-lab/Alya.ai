@@ -70,6 +70,66 @@ function rsi(values, period = 14) {
   return 100 - 100 / (1 + rs);
 }
 
+function getSignalQuality({
+  signal,
+  rsiValue,
+  ema9Value,
+  ema21Value,
+  volumeRatio,
+  changePct,
+  price
+}) {
+  const gap = price
+    ? Math.abs(ema9Value - ema21Value) / price
+    : 0;
+
+  const volumeScore =
+    volumeRatio > 1.2 ? 20 :
+    volumeRatio > 0.8 ? 12 : 0;
+
+  const momentumBull =
+    changePct > 0.2 ? 15 :
+    changePct > 0 ? 8 : 0;
+
+  const momentumBear =
+    changePct < -0.2 ? 15 :
+    changePct < 0 ? 8 : 0;
+
+  const gapScore =
+    gap >= 0.003 ? 10 :
+    gap >= 0.001 ? 5 : 0;
+
+  const bullishScore =
+    (ema9Value > ema21Value ? 30 : 0) +
+    (rsiValue >= 50 && rsiValue < 70 ? 25 :
+      (rsiValue >= 45 && rsiValue < 50) ||
+      (rsiValue >= 70 && rsiValue < 75) ? 12 : 0) +
+    volumeScore +
+    momentumBull +
+    (ema9Value > ema21Value ? gapScore : 0);
+
+  const bearishScore =
+    (ema9Value < ema21Value ? 30 : 0) +
+    (rsiValue >= 30 && rsiValue < 50 ? 25 :
+      (rsiValue >= 50 && rsiValue < 55) ||
+      rsiValue < 30 ? 12 : 0) +
+    volumeScore +
+    momentumBear +
+    (ema9Value < ema21Value ? gapScore : 0);
+
+  const confidence =
+    signal === "AL" ? bullishScore :
+    signal === "SAT" ? bearishScore :
+    Math.max(bullishScore, bearishScore);
+
+  return {
+    confidence,
+    strength:
+      confidence >= 70 ? "GÜÇLÜ" :
+      confidence >= 45 ? "ORTA" : "ZAYIF"
+  };
+}
+
 async function getMarket(symbol, interval) {
   const url = new URL("https://www.okx.com/api/v5/market/candles");
 
@@ -182,7 +242,15 @@ app.get("/api/market", async (req, res) => {
       signal = "SAT";
       explanation = "Trend zayıf. Sanal pozisyon çıkışını değerlendir.";
     }
-
+const quality = getSignalQuality({
+  signal,
+  rsiValue: currentRsi,
+  ema9Value: ema9,
+  ema21Value: ema21,
+  volumeRatio,
+  changePct,
+  price
+});
     res.json({
       ok: true,
       provider: "OKX",
@@ -196,7 +264,8 @@ app.get("/api/market", async (req, res) => {
       volumeRatio,
       signal,
       explanation,
-      confidence: 50,
+      confidence: quality.confidence,
+signalStrength: quality.strength,
       candles,
       updatedAt: new Date().toISOString(),
       mode: "paper-only",
@@ -331,7 +400,15 @@ app.get("/api/scan", async (req, res) => {
           signal = "SAT";
           explanation = "Düşüş trendi tespit edildi.";
         }
-
+const quality = getSignalQuality({
+  signal,
+  rsiValue: currentRsi,
+  ema9Value: ema9,
+  ema21Value: ema21,
+  volumeRatio,
+  changePct,
+  price
+});
         return {
           symbol: ticker.instId.replace("-", ""),
           price,
@@ -341,8 +418,12 @@ app.get("/api/scan", async (req, res) => {
           ema21,
           volumeRatio,
           signal,
-          explanation,
-          volume24h: Number(ticker.volCcy24h)
+explanation,
+confidence: quality.confidence,
+signalStrength: quality.strength,
+volume24h: Number(ticker.volCcy24h)
+          
+    
         };
       })
     );
