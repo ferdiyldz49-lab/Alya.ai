@@ -5,139 +5,206 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#080d18">
-<title>ALYA AI 0.2</title>
+<title>ALYA TRADER AI</title>
 <style>
 *{box-sizing:border-box}
-body{
-margin:0;background:#080d18;color:#eaf4ff;
-font-family:Arial,sans-serif;min-height:100vh;
-display:flex;flex-direction:column
-}
-header{
-padding:20px;text-align:center;
-border-bottom:1px solid #20344c;
-background:#0c1525
-}
-.logo{font-size:30px;font-weight:bold;color:#42c8ff}
-.sub{font-size:12px;color:#8da9c5;margin-top:5px}
-main{
-width:100%;max-width:760px;margin:auto;
-padding:18px;flex:1;display:flex;
-flex-direction:column;gap:14px
-}
-#welcome{text-align:center;margin:auto;color:#9db5ce}
-#welcome h2{color:#42c8ff}
-#chat{display:flex;flex-direction:column;gap:12px}
-.msg{
-padding:13px 16px;border-radius:15px;
-max-width:90%;line-height:1.5;
-white-space:pre-wrap;overflow-wrap:anywhere
-}
-.user{align-self:flex-end;background:#164a70}
-.ai{align-self:flex-start;background:#142338;border:1px solid #25415c}
-footer{
-padding:14px;display:flex;gap:9px;
-max-width:760px;width:100%;margin:auto
-}
-input{
-flex:1;min-width:0;padding:15px;
-border-radius:12px;border:1px solid #29435e;
-background:#111e30;color:white;font-size:16px;
-outline:none
-}
-button{
-border:0;border-radius:12px;padding:0 20px;
-background:#42c8ff;color:#06111d;
-font-weight:bold;font-size:15px
-}
+body{margin:0;background:#080d18;color:#eaf2ff;font-family:Arial,sans-serif}
+header{padding:22px 16px;background:#0d1525;border-bottom:1px solid #22334c}
+.wrap{max-width:950px;margin:auto;padding:18px}
+.logo{font-size:25px;font-weight:bold;color:#42c8ff}
+.sub,.label,.small{color:#92a4bd;font-size:12px}
+.status{color:#36dfaa;margin-top:12px;font-size:12px}
+h2{font-size:17px;margin:24px 0 12px}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
+.card{background:#111d30;border:1px solid #22334c;border-radius:14px;padding:17px}
+.value{font-size:24px;font-weight:bold;margin-top:10px;overflow-wrap:anywhere}
+.blue{color:#42c8ff}.green{color:#36dfaa}.red{color:#ff647b}
+select,button{padding:13px;background:#17263b;color:white;border:1px solid #30445f;border-radius:9px;font-size:14px}
+select{width:100%;margin-top:8px}
+button{cursor:pointer;font-weight:bold}
 button:disabled{opacity:.5}
-#status{text-align:center;color:#8da9c5;font-size:12px;padding-bottom:12px}
+.controls,.actions{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.full{width:100%;margin-top:12px}
+.signal{font-size:28px;font-weight:bold;margin:12px 0}
+.buy{background:#087d60;border:0}.sell{background:#a52e47;border:0}
+#chart{width:100%;height:170px}
+table{width:100%;font-size:13px;border-collapse:collapse}
+td{padding:10px;border-bottom:1px solid #293950}
+td:last-child{text-align:right}
+.notice{font-size:12px;color:#a6b6cc;line-height:1.7}
+footer{text-align:center;color:#71839c;padding:25px;font-size:12px}
+@media(min-width:700px){.grid{grid-template-columns:repeat(4,1fr)}}
 </style>
 </head>
 <body>
 <header>
-<div class="logo">✦ ALYA AI</div>
-<div class="sub">Yapay zekâ asistanın · Sürüm 0.2</div>
+<div class="wrap">
+<div class="logo">✦ ALYA TRADER AI</div>
+<div class="sub">INTELLIGENT MARKET ANALYSIS</div>
+<div class="status" id="status">● Bağlantı kontrol ediliyor...</div>
+</div>
 </header>
 
-<main>
-<div id="welcome">
-<h2>Merhaba, ben ALYA.</h2>
-<p>Bugün senin için ne yapabilirim?</p>
+<main class="wrap">
+<h2>Piyasa seçimi</h2>
+<div class="controls">
+<div>
+<div class="label">İşlem çifti</div>
+<select id="symbol">
+<option>BTCUSDT</option>
+<option>ETHUSDT</option>
+<option>BNBUSDT</option>
+<option>SOLUSDT</option>
+<option>XRPUSDT</option>
+</select>
 </div>
-<div id="chat"></div>
+<div>
+<div class="label">Zaman aralığı</div>
+<select id="interval">
+<option value="5m">5 dakika</option>
+<option value="15m" selected>15 dakika</option>
+<option value="1h">1 saat</option>
+<option value="4h">4 saat</option>
+<option value="1d">1 gün</option>
+</select>
+</div>
+</div>
+<button class="full" id="refresh">↻ Piyasayı güncelle</button>
+
+<h2>Canlı piyasa</h2>
+<div class="grid">
+<div class="card"><div class="label">Son fiyat</div><div class="value blue" id="price">--</div></div>
+<div class="card"><div class="label">RSI (14)</div><div class="value" id="rsi">--</div></div>
+<div class="card"><div class="label">EMA 9</div><div class="value" id="ema9">--</div></div>
+<div class="card"><div class="label">EMA 21</div><div class="value" id="ema21">--</div></div>
+</div>
+
+<h2>ALYA analiz motoru</h2>
+<div class="card">
+<div class="label">Teknik analiz sinyali</div>
+<div class="signal blue" id="signal">BEKLE</div>
+<div class="small" id="confidence">Analiz bekleniyor</div>
+<div class="small" id="volume">Hacim: --</div>
+<div class="small" id="updated">Güncelleme: --</div>
+</div>
+
+<h2>Fiyat grafiği</h2>
+<div class="card">
+<svg id="chart" viewBox="0 0 600 170" preserveAspectRatio="none"></svg>
+</div>
+
+<h2>Sanal işlem hesabı</h2>
+<div class="grid">
+<div class="card"><div class="label">Sanal bakiye</div><div class="value green" id="balance">10,000 USDT</div></div>
+<div class="card"><div class="label">Açık pozisyon</div><div class="value" id="position">Yok</div></div>
+</div>
+
+<div class="actions" style="margin-top:14px">
+<button class="buy" id="buy">SANAL AL</button>
+<button class="sell" id="sell">SANAL SAT</button>
+</div>
+<button class="full" id="reset">Hesabı sıfırla</button>
+
+<h2>İşlem geçmişi</h2>
+<div class="card"><table><tbody id="history"><tr><td>Henüz işlem yok.</td></tr></tbody></table></div>
+
+<h2>Bilgilendirme</h2>
+<div class="card notice">
+ALYA TRADER AI teknik göstergelerle piyasa analizi yapar.
+Sinyaller kâr garantisi değildir. İşlemler sanaldır ve gerçek
+borsaya emir gönderilmez.
+</div>
 </main>
-
-<div id="status">ALYA hazır.</div>
-
-<footer>
-<input id="message" type="text" placeholder="ALYA'ya bir şey sor..." autocomplete="off">
-<button id="send" onclick="sendMessage()">Gönder</button>
-</footer>
+<footer>ALYA TRADER AI · Version 1.0</footer>
 
 <script>
-const chat=document.getElementById("chat");
-const input=document.getElementById("message");
-const send=document.getElementById("send");
-const statusText=document.getElementById("status");
-const welcome=document.getElementById("welcome");
+const $=id=>document.getElementById(id);
+let market=null;
+let account=JSON.parse(localStorage.getItem("alyaAccount")||"null")||{
+balance:10000,position:null,history:[]
+};
 
-let messages=[];
-
-function addMessage(text,type){
-const div=document.createElement("div");
-div.className="msg "+type;
-div.textContent=text;
-chat.appendChild(div);
-div.scrollIntoView({behavior:"smooth",block:"end"});
+function money(n){
+return Number(n).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
 }
-
-async function sendMessage(){
-const text=input.value.trim();
-if(!text || send.disabled)return;
-
-welcome.style.display="none";
-addMessage(text,"user");
-messages.push({role:"user",content:text});
-input.value="";
-send.disabled=true;
-statusText.textContent="ALYA düşünüyor...";
-
+function save(){
+localStorage.setItem("alyaAccount",JSON.stringify(account));
+render();
+}
+function render(){
+$("balance").textContent=money(account.balance)+" USDT";
+$("position").textContent=account.position?
+money(account.position.quantity)+" "+account.position.symbol:"Yok";
+$("history").innerHTML=account.history.length?
+account.history.slice(0,10).map(x=>
+`<tr><td>${x.type} · ${x.symbol}<br>${x.date}</td><td>${money(x.price)}</td></tr>`
+).join(""):"<tr><td>Henüz işlem yok.</td></tr>";
+}
+function drawChart(candles){
+const v=candles.map(c=>c.close);
+const min=Math.min(...v),max=Math.max(...v),range=max-min||1;
+const points=v.map((p,i)=>
+`${i*600/(v.length-1)},${160-(p-min)/range*145}`
+).join(" ");
+$("chart").innerHTML=
+`<polyline points="${points}" fill="none" stroke="#42c8ff" stroke-width="2.5"/>`;
+}
+async function loadMarket(){
+$("refresh").disabled=true;
+$("status").textContent="● Veri alınıyor...";
 try{
-const response=await fetch("/api/chat",{
-method:"POST",
-headers:{"Content-Type":"application/json"},
-body:JSON.stringify({messages:messages})
-});
-
-const data=await response.json();
-
-if(!response.ok){
-throw new Error(data.error || data.message || "Sunucu hatası: "+response.status);
+const response=await fetch(`/api/market?symbol=${$("symbol").value}&interval=${$("interval").value}`);
+const d=await response.json();
+if(!response.ok)throw new Error(d.error||"Veri alınamadı");
+market=d;
+$("price").textContent=money(d.price);
+$("rsi").textContent=d.rsi.toFixed(2);
+$("ema9").textContent=money(d.ema9);
+$("ema21").textContent=money(d.ema21);
+$("signal").textContent=d.signal;
+$("signal").className="signal "+(d.signal==="AL"?"green":d.signal==="SAT"?"red":"blue");
+$("confidence").textContent="Gösterge uyumu: "+d.confidence+"%";
+$("volume").textContent="Hacim oranı: "+d.volumeRatio.toFixed(2)+"x";
+$("updated").textContent="Güncelleme: "+new Date(d.updatedAt).toLocaleTimeString("tr-TR");
+$("status").textContent="● Piyasa bağlantısı aktif";
+drawChart(d.candles);
+}catch(e){
+$("status").textContent="● Bağlantı hatası";
+$("signal").textContent="VERİ YOK";
+$("confidence").textContent=e.message;
+}finally{$("refresh").disabled=false;}
 }
-
-const reply=data.reply || data.message || data.output_text ||
-(data.output && data.output[0]?.content?.[0]?.text);
-
-if(!reply)throw new Error("Sunucudan cevap alınamadı.");
-
-addMessage(reply,"ai");
-messages.push({role:"assistant",content:reply});
-statusText.textContent="ALYA hazır.";
-
-}catch(error){
-addMessage("Bir sorun oluştu: "+error.message,"ai");
-statusText.textContent="Bağlantı kontrol edilmeli.";
-messages.pop();
-}finally{
-send.disabled=false;
-input.focus();
+function trade(type){
+if(!market)return alert("Önce piyasa verisini yükle.");
+if(type==="AL"){
+if(account.position)return alert("Önce açık pozisyonu kapat.");
+const amount=Math.min(account.balance,1000);
+if(amount<=0)return alert("Bakiye yetersiz.");
+account.balance-=amount;
+account.position={symbol:market.symbol,quantity:amount/market.price,invested:amount};
+}else{
+if(!account.position)return alert("Açık pozisyon yok.");
+if(account.position.symbol!==market.symbol)return alert("Önce açık pozisyonun paritesini seç.");
+account.balance+=account.position.quantity*market.price;
 }
+account.history.unshift({type,symbol:market.symbol,price:market.price,date:new Date().toLocaleString("tr-TR")});
+if(type==="SAT")account.position=null;
+save();
 }
-
-input.addEventListener("keydown",function(e){
-if(e.key==="Enter")sendMessage();
-});
+$("buy").onclick=()=>trade("AL");
+$("sell").onclick=()=>trade("SAT");
+$("refresh").onclick=loadMarket;
+$("symbol").onchange=loadMarket;
+$("interval").onchange=loadMarket;
+$("reset").onclick=()=>{
+if(confirm("Sanal hesabı sıfırlamak istiyor musun?")){
+account={balance:10000,position:null,history:[]};save();
+}
+};
+render();
+loadMarket();
+setInterval(loadMarket,60000);
 </script>
 </body>
 </html>
+z
