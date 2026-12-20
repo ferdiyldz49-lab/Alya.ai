@@ -146,92 +146,167 @@ borsaya emir gönderilmez.
 <footer>ALYA TRADER AI · Version 1.0</footer>
 
 <script>
-const $=id=>document.getElementById(id);
-let market=null;
-let account=JSON.parse(localStorage.getItem("alyaAccount")||"null")||{
-balance:10000,position:null,history:[]
+
+const $ = id => document.getElementById(id);
+let market = null;
+
+function money(n) {
+  return Number(n || 0).toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  });
+}
+
+function drawChart(candles) {
+  if (!candles || candles.length < 2) return;
+  const v = candles.map(c => c.close);
+  const min = Math.min(...v);
+  const max = Math.max(...v);
+  const range = max - min || 1;
+  const points = v.map((p, i) =>
+    `${i * 600 / (v.length - 1)},${160 - (p - min) / range * 145}`
+  ).join(" ");
+  $("chart").innerHTML =
+    `<polyline points="${points}" fill="none" stroke="#42c8ff" stroke-width="2.5"/>`;
+}
+
+async function loadMarket() {
+  $("refresh").disabled = true;
+  $("status").textContent = "● Veri alınıyor...";
+  try {
+    const response = await fetch(
+      `/api/market?symbol=${$("symbol").value}&interval=${$("interval").value}`
+    );
+    const d = await response.json();
+    if (!response.ok) throw new Error(d.error || "Veri alınamadı");
+
+    market = d;
+    $("price").textContent = money(d.price);
+    $("rsi").textContent = Number(d.rsi).toFixed(2);
+    $("ema9").textContent = money(d.ema9);
+    $("ema21").textContent = money(d.ema21);
+    $("signal").textContent = d.signal;
+    $("signal").className = "signal " +
+      (d.signal === "AL" ? "green" : d.signal === "SAT" ? "red" : "blue");
+    $("confidence").textContent = "Gösterge uyumu: " + d.confidence + "%";
+    $("volume").textContent = "Hacim oranı: " + Number(d.volumeRatio).toFixed(2) + "x";
+    $("updated").textContent =
+      "Güncelleme: " + new Date(d.updatedAt).toLocaleTimeString("tr-TR");
+    $("status").textContent = "● Piyasa bağlantısı aktif";
+    drawChart(d.candles);
+  } catch (e) {
+    $("status").textContent = "● Bağlantı hatası";
+    $("signal").textContent = "VERİ YOK";
+    $("confidence").textContent = e.message;
+  } finally {
+    $("refresh").disabled = false;
+  }
+}
+
+async function loadPaper() {
+  try {
+    const response = await fetch("/api/paper/status");
+    const d = await response.json();
+    if (!response.ok) throw new Error(d.error || "Durum alınamadı");
+
+    const engine = d.engine || {};
+    const account = d.account || {};
+    const positions = d.positions || [];
+    const trades = d.recentTrades || [];
+
+    $("paperEngine").textContent = engine.enabled
+      ? "● OTOMATİK MOTOR AKTİF"
+      : "● MOTOR DURAKLATILDI";
+
+    $("paperEngine").className =
+      "signal " + (engine.enabled ? "green" : "blue");
+
+    $("paperLastRun").textContent =
+      "Son kontrol: " + (engine.lastRun
+        ? new Date(engine.lastRun).toLocaleString("tr-TR")
+        : "Henüz yok");
+
+    $("paperError").textContent =
+      engine.lastError ? "Hata: " + engine.lastError : "";
+
+    $("paperBalance").textContent = money(account.balance) + " USDT";
+    $("paperEquity").textContent = money(account.equity) + " USDT";
+
+    const pnl = Number(account.realizedPnl || 0);
+    $("paperPnl").textContent =
+      (pnl >= 0 ? "+" : "") + money(pnl) + " USDT";
+    $("paperPnl").className = "value " + (pnl >= 0 ? "green" : "red");
+
+    $("paperPositions").textContent = positions.length;
+
+    $("paperPositionList").innerHTML = positions.length
+      ? positions.map(p => `
+        <tr>
+          <td>
+            <b>${p.symbol}</b><br>
+            Giriş: ${money(p.entryPrice)}<br>
+            Son fiyat: ${money(p.lastPrice)}<br>
+            Stop: ${money(p.stopPrice)}<br>
+            Hedef: ${money(p.takeProfitPrice)}
+          </td>
+          <td>
+            ${Number(p.unrealizedPnl) >= 0 ? "+" : ""}
+            ${money(p.unrealizedPnl)} USDT
+          </td>
+        </tr>
+      `).join("")
+      : "<tr><td>Açık pozisyon bulunmuyor.</td></tr>";
+
+    $("paperHistory").innerHTML = trades.length
+      ? trades.slice(0, 10).map(t => `
+        <tr>
+          <td>
+            ${t.type || t.action || "İşlem"} · ${t.symbol || ""}
+            <br>${t.date || t.closedAt || t.openedAt || ""}
+          </td>
+          <td>${t.price ? money(t.price) : ""}</td>
+        </tr>
+      `).join("")
+      : "<tr><td>Henüz kapanmış işlem yok.</td></tr>";
+
+  } catch (e) {
+    $("paperEngine").textContent = "● DURUM ALINAMADI";
+    $("paperError").textContent = e.message;
+  }
+}
+
+async function paperAction(action) {
+  try {
+    const response = await fetch("/api/paper/" + action, {
+      method: "POST"
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "İşlem başarısız");
+    await loadPaper();
+  } catch (e) {
+    alert("İşlem yapılamadı: " + e.message);
+  }
+}
+
+$("paperEnable").onclick = () => paperAction("enable");
+$("paperPause").onclick = () => paperAction("pause");
+
+$("paperReset").onclick = () => {
+  if (confirm("Sanal hesabı sıfırlamak istiyor musun?")) {
+    paperAction("reset");
+  }
 };
 
-function money(n){
-return Number(n).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
-}
-function save(){
-localStorage.setItem("alyaAccount",JSON.stringify(account));
-render();
-}
-function render(){
-$("balance").textContent=money(account.balance)+" USDT";
-$("position").textContent=account.position?
-money(account.position.quantity)+" "+account.position.symbol:"Yok";
-$("history").innerHTML=account.history.length?
-account.history.slice(0,10).map(x=>
-`<tr><td>${x.type} · ${x.symbol}<br>${x.date}</td><td>${money(x.price)}</td></tr>`
-).join(""):"<tr><td>Henüz işlem yok.</td></tr>";
-}
-function drawChart(candles){
-const v=candles.map(c=>c.close);
-const min=Math.min(...v),max=Math.max(...v),range=max-min||1;
-const points=v.map((p,i)=>
-`${i*600/(v.length-1)},${160-(p-min)/range*145}`
-).join(" ");
-$("chart").innerHTML=
-`<polyline points="${points}" fill="none" stroke="#42c8ff" stroke-width="2.5"/>`;
-}
-async function loadMarket(){
-$("refresh").disabled=true;
-$("status").textContent="● Veri alınıyor...";
-try{
-const response=await fetch(`/api/market?symbol=${$("symbol").value}&interval=${$("interval").value}`);
-const d=await response.json();
-if(!response.ok)throw new Error(d.error||"Veri alınamadı");
-market=d;
-$("price").textContent=money(d.price);
-$("rsi").textContent=d.rsi.toFixed(2);
-$("ema9").textContent=money(d.ema9);
-$("ema21").textContent=money(d.ema21);
-$("signal").textContent=d.signal;
-$("signal").className="signal "+(d.signal==="AL"?"green":d.signal==="SAT"?"red":"blue");
-$("confidence").textContent="Gösterge uyumu: "+d.confidence+"%";
-$("volume").textContent="Hacim oranı: "+d.volumeRatio.toFixed(2)+"x";
-$("updated").textContent="Güncelleme: "+new Date(d.updatedAt).toLocaleTimeString("tr-TR");
-$("status").textContent="● Piyasa bağlantısı aktif";
-drawChart(d.candles);
-}catch(e){
-$("status").textContent="● Bağlantı hatası";
-$("signal").textContent="VERİ YOK";
-$("confidence").textContent=e.message;
-}finally{$("refresh").disabled=false;}
-}
-function trade(type){
-if(!market)return alert("Önce piyasa verisini yükle.");
-if(type==="AL"){
-if(account.position)return alert("Önce açık pozisyonu kapat.");
-const amount=Math.min(account.balance,1000);
-if(amount<=0)return alert("Bakiye yetersiz.");
-account.balance-=amount;
-account.position={symbol:market.symbol,quantity:amount/market.price,invested:amount};
-}else{
-if(!account.position)return alert("Açık pozisyon yok.");
-if(account.position.symbol!==market.symbol)return alert("Önce açık pozisyonun paritesini seç.");
-account.balance+=account.position.quantity*market.price;
-}
-account.history.unshift({type,symbol:market.symbol,price:market.price,date:new Date().toLocaleString("tr-TR")});
-if(type==="SAT")account.position=null;
-save();
-}
-$("buy").onclick=()=>trade("AL");
-$("sell").onclick=()=>trade("SAT");
-$("refresh").onclick=loadMarket;
-$("symbol").onchange=loadMarket;
-$("interval").onchange=loadMarket;
-$("reset").onclick=()=>{
-if(confirm("Sanal hesabı sıfırlamak istiyor musun?")){
-account={balance:10000,position:null,history:[]};save();
-}
-};
-render();
+$("refresh").onclick = loadMarket;
+$("symbol").onchange = loadMarket;
+$("interval").onchange = loadMarket;
+
 loadMarket();
-setInterval(loadMarket,60000);
+loadPaper();
+
+setInterval(loadMarket, 60000);
+setInterval(loadPaper, 20000);
+w
 </script>
 </body>
 </html>
