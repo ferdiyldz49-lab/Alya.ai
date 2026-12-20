@@ -1,6 +1,7 @@
 
 import express from "express";
 import path from "node:path";
+import fs from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -10,7 +11,7 @@ const PORT = process.env.PORT || 3000;
 app.use(express.json({ limit: "100kb" }));
 app.use(express.static(path.join(__dirname, "public")));
 
-const symbols = {
+const SYMBOLS = {
   BTCUSDT: "BTC-USDT",
   ETHUSDT: "ETH-USDT",
   BNBUSDT: "BNB-USDT",
@@ -18,13 +19,90 @@ const symbols = {
   XRPUSDT: "XRP-USDT"
 };
 
-const intervals = {
+const INTERVALS = {
   "5m": "5m",
   "15m": "15m",
   "1h": "1H",
   "4h": "4H",
   "1d": "1D"
 };
+
+const CONFIG = {
+  startingBalance: 10000,
+  pollMs: 20000,
+  interval: "15m",
+  maxPositions: 1,
+  riskPerTrade: 0.01,
+  dailyLossLimit: 0.03,
+  maxPositionValue: 1000,
+  stopLossPct: 0.015,
+  takeProfitPct: 0.03,
+  feeRate: 0.001,
+  minConfidence: 70
+};
+
+const DATA_DIR = path.join(__dirname, "data");
+const STATE_FILE = path.join(DATA_DIR, "paper-state.json");
+
+let state;
+let busy = false;
+let running = false;
+let lastRun = null;
+let lastError = null;
+
+function initialState() {
+  return {
+    enabled: true,
+    balance: CONFIG.startingBalance,
+    realizedPnl: 0,
+    positions: [],
+    trades: [],
+    daily: {
+      date: new Date().toISOString().slice(0, 10),
+      startEquity: CONFIG.startingBalance,
+      halted: false
+    }
+  };
+}
+
+async function saveState() {
+  await fs.mkdir(DATA_DIR, { recursive: true });
+  const temp = STATE_FILE + ".tmp";
+  await fs.writeFile(temp, JSON.stringify(state, null, 2));
+  await fs.rename(temp, STATE_FILE);
+}
+
+async function loadState() {
+  await fs.mkdir(DATA_DIR, { recursive: true });
+  try {
+    state = JSON.parse(await fs.readFile(STATE_FILE, "utf8"));
+    if (
+      typeof state.balance !== "number" ||
+      !Array.isArray(state.positions) ||
+      !Array.isArray(state.trades)
+    ) throw new Error("Geçersiz kayıt");
+  } catch {
+    state = initialState();
+    await saveState();
+  }
+}
+
+async function okxGet(url) {
+  const response = await fetch(url, {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(12000)
+  });
+
+  if (!response.ok) throw new Error("OKX HTTP " + response.status);
+
+  const result = await response.json();
+
+  if (result.code !== "0") {
+    throw new Error(result.msg || "OKX API hatası");
+  }
+
+  return result.data;
+}
 
 function ema(values, period) {
   if (values.length < period) return null;
@@ -70,211 +148,431 @@ function rsi(values, period = 14) {
   return 100 - 100 / (1 + rs);
 }
 
-function getSignalQuality({
-  signal,
-  rsiValue,
-  ema9Value,
-  ema21Value,
-  volumeRatio,
-  changePct,
-  price
-}) {
-  const gap = price
-    ? Math.abs(ema9Value - ema21Value) / price
+function analyze(candles) {
+  const closes = candles.map(c => c.close);
+  const volumes = candles.map(c => c.volume);
+
+  const price = closes.at(-1);
+  const previous = closes.at(-2);
+  const ema9 = ema(closes, 9);
+  const ema21 = ema(closes, 21);
+  const currentRsi = rsi(closes);
+
+  const avgVolume =
+    volumes.slice(-21, -1).reduce((a, b) => a + b, 0) / 20;
+
+  const volumeRatio = avgVolume
+    ? volumes.at(-1) / avgVolume
     : 0;
 
-  const volumeScore =
-    volumeRatio > 1.2 ? 20 :
+  const changePct = previous
+    ? ((price - previous) / previous) * 100
+    : 0;
+
+  let signal = "BEKLE";
+  let explanation = "Yeterli sinyal oluşmadı.";
+
+  if (
+    ema9 > ema21 &&
+    currentRsi >= 50 &&
+    currentRsi < 70 &&
+    volumeRatio > 0.8
+  ) {
+    signal = "AL";
+    explanation = "Yükseliş trendi ve hacim desteği.";
+  } else if (
+    ema9 < ema21 &&
+    currentRsi < 50
+  ) {
+    signal = "SAT";
+    explanation = "Düşüş trendi tespit edildi.";
+  }
+
+  const gap = Math.abs(ema9 - ema21) / price;
+
+  const volumeScore = volumeRatio > 1.2 ? 20 :
     volumeRatio > 0.8 ? 12 : 0;
 
-  const momentumBull =
-    changePct > 0.2 ? 15 :
+  const momentumBull = changePct > 0.2 ? 15 :
     changePct > 0 ? 8 : 0;
 
-  const momentumBear =
-    changePct < -0.2 ? 15 :
+  const momentumBear = changePct < -0.2 ? 15 :
     changePct < 0 ? 8 : 0;
 
-  const gapScore =
-    gap >= 0.003 ? 10 :
+  const gapScore = gap >= 0.003 ? 10 :
     gap >= 0.001 ? 5 : 0;
 
-  const bullishScore =
-    (ema9Value > ema21Value ? 30 : 0) +
-    (rsiValue >= 50 && rsiValue < 70 ? 25 :
-      (rsiValue >= 45 && rsiValue < 50) ||
-      (rsiValue >= 70 && rsiValue < 75) ? 12 : 0) +
-    volumeScore +
-    momentumBull +
-    (ema9Value > ema21Value ? gapScore : 0);
+  const bullish =
+    (ema9 > ema21 ? 30 : 0) +
+    (currentRsi >= 50 && currentRsi < 70 ? 25 :
+      ((currentRsi >= 45 && currentRsi < 50) ||
+       (currentRsi >= 70 && currentRsi < 75)) ? 12 : 0) +
+    volumeScore + momentumBull +
+    (ema9 > ema21 ? gapScore : 0);
 
-  const bearishScore =
-    (ema9Value < ema21Value ? 30 : 0) +
-    (rsiValue >= 30 && rsiValue < 50 ? 25 :
-      (rsiValue >= 50 && rsiValue < 55) ||
-      rsiValue < 30 ? 12 : 0) +
-    volumeScore +
-    momentumBear +
-    (ema9Value < ema21Value ? gapScore : 0);
+  const bearish =
+    (ema9 < ema21 ? 30 : 0) +
+    (currentRsi >= 30 && currentRsi < 50 ? 25 :
+      ((currentRsi >= 50 && currentRsi < 55) ||
+       currentRsi < 30) ? 12 : 0) +
+    volumeScore + momentumBear +
+    (ema9 < ema21 ? gapScore : 0);
 
-  const confidence =
-    signal === "AL" ? bullishScore :
-    signal === "SAT" ? bearishScore :
-    Math.max(bullishScore, bearishScore);
+  const confidence = signal === "AL"
+    ? bullish
+    : signal === "SAT"
+      ? bearish
+      : Math.max(bullish, bearish);
 
   return {
+    price,
+    changePct,
+    rsi: currentRsi,
+    ema9,
+    ema21,
+    volumeRatio,
+    signal,
+    explanation,
     confidence,
-    strength:
-      confidence >= 70 ? "GÜÇLÜ" :
-      confidence >= 45 ? "ORTA" : "ZAYIF"
+    signalStrength: confidence >= 70
+      ? "GÜÇLÜ"
+      : confidence >= 45
+        ? "ORTA"
+        : "ZAYIF"
   };
 }
 
-async function getMarket(symbol, interval) {
-  const url = new URL("https://www.okx.com/api/v5/market/candles");
+async function getCandles(instId, interval) {
+  const url = new URL(
+    "https://www.okx.com/api/v5/market/candles"
+  );
 
   url.search = new URLSearchParams({
-    instId: symbols[symbol],
-    bar: intervals[interval],
+    instId,
+    bar: INTERVALS[interval],
     limit: "100"
   });
 
-  const response = await fetch(url, {
-    headers: { Accept: "application/json" },
-    signal: AbortSignal.timeout(12000)
-  });
+  const data = await okxGet(url);
 
-  if (!response.ok) {
-    throw new Error("OKX bağlantı hatası: " + response.status);
+  // Yalnızca kapanmış mumları kullan.
+  const candles = data
+    .filter(row => row[8] === "1")
+    .reverse()
+    .map(row => ({
+      time: Number(row[0]),
+      open: Number(row[1]),
+      high: Number(row[2]),
+      low: Number(row[3]),
+      close: Number(row[4]),
+      volume: Number(row[5])
+    }));
+
+  if (candles.length < 30) {
+    throw new Error("Yeterli kapanmış mum bulunamadı.");
   }
 
-  const result = await response.json();
-
-  if (result.code !== "0" ||
-      !Array.isArray(result.data) ||
-      result.data.length < 30) {
-    throw new Error(
-      result.msg || "Yeterli piyasa verisi bulunamadı."
-    );
-  }
-
-  // OKX verileri yeni mumdan eski muma sıralanır.
-  return result.data.reverse().map(row => ({
-    time: Number(row[0]),
-    open: Number(row[1]),
-    high: Number(row[2]),
-    low: Number(row[3]),
-    close: Number(row[4]),
-    volume: Number(row[5])
-  }));
+  return candles;
 }
 
+async function getPrices() {
+  const data = await okxGet(
+    "https://www.okx.com/api/v5/market/tickers?instType=SPOT"
+  );
+
+  const prices = {};
+
+  for (const ticker of data) {
+    if (Object.values(SYMBOLS).includes(ticker.instId)) {
+      prices[ticker.instId] = Number(ticker.last);
+    }
+  }
+
+  return prices;
+}
+
+function equity(prices = {}) {
+  let total = state.balance;
+
+  for (const p of state.positions) {
+    const price = prices[p.instId] || p.lastPrice || p.entryPrice;
+
+    // Nakit + açık pozisyonun piyasa değeri - tahmini çıkış ücreti.
+    const value = price * p.quantity;
+    total += value - value * CONFIG.feeRate;
+  }
+
+  return total;
+}
+
+function resetDaily() {
+  const today = new Date().toISOString().slice(0, 10);
+
+  if (state.daily.date !== today) {
+    state.daily = {
+      date: today,
+      startEquity: equity(),
+      halted: false
+    };
+  }
+}
+
+function openPosition(symbol, instId, price, confidence) {
+  const accountEquity = equity();
+  const riskMoney = accountEquity * CONFIG.riskPerTrade;
+
+  const stopDistance = price * CONFIG.stopLossPct;
+  const quantityByRisk = riskMoney / stopDistance;
+  const quantityByCap = CONFIG.maxPositionValue / price;
+
+  const quantity = Math.min(quantityByRisk, quantityByCap);
+
+  if (!Number.isFinite(quantity) || quantity <= 0) return;
+
+  const notional = quantity * price;
+  const fee = notional * CONFIG.feeRate;
+
+  if (notional + fee > state.balance) return;
+
+  state.balance -= notional + fee;
+
+  const position = {
+    id: `${symbol}-${Date.now()}`,
+    symbol,
+    instId,
+    quantity,
+    entryPrice: price,
+    lastPrice: price,
+    entryFee: fee,
+    stopPrice: price * (1 - CONFIG.stopLossPct),
+    takeProfitPrice: price * (1 + CONFIG.takeProfitPct),
+    confidence,
+    openedAt: new Date().toISOString()
+  };
+
+  state.positions.push(position);
+  console.log("SANAL ALIM:", symbol, price);
+}
+
+function closePosition(position, price, reason) {
+  const gross = (price - position.entryPrice) * position.quantity;
+  const exitFee = price * position.quantity * CONFIG.feeRate;
+  const net = gross - exitFee - position.entryFee;
+
+  state.balance += price * position.quantity - exitFee;
+  state.realizedPnl += net;
+
+  const trade = {
+    id: position.id,
+    symbol: position.symbol,
+    entryPrice: position.entryPrice,
+    exitPrice: price,
+    quantity: position.quantity,
+    grossPnl: gross,
+    fees: position.entryFee + exitFee,
+    netPnl: net,
+    reason,
+    openedAt: position.openedAt,
+    closedAt: new Date().toISOString()
+  };
+
+  state.trades.unshift(trade);
+  state.trades = state.trades.slice(0, 500);
+
+  state.positions = state.positions.filter(
+    p => p.id !== position.id
+  );
+
+  console.log("SANAL SATIŞ:", position.symbol, reason, net);
+}
+
+async function engineCycle() {
+  if (busy || !state) return;
+
+  busy = true;
+
+  try {
+    resetDaily();
+
+    // Fiyat ve analiz verilerini al.
+    const [prices, analyses] = await Promise.all([
+      getPrices(),
+      Promise.allSettled(
+        Object.entries(SYMBOLS).map(async ([symbol, instId]) => {
+          const candles = await getCandles(instId, CONFIG.interval);
+          return {
+            symbol,
+            instId,
+            analysis: analyze(candles)
+          };
+        })
+      )
+    ]);
+
+    const successful = analyses
+      .filter(x => x.status === "fulfilled")
+      .map(x => x.value);
+
+    // Önce açık pozisyonları kontrol et.
+    for (const position of [...state.positions]) {
+      const price = prices[position.instId];
+
+      if (!Number.isFinite(price) || price <= 0) continue;
+
+      position.lastPrice = price;
+
+      let reason = null;
+
+      if (price <= position.stopPrice) {
+        reason = "STOP_LOSS";
+      } else if (price >= position.takeProfitPrice) {
+        reason = "TAKE_PROFIT";
+      } else {
+        const item = successful.find(
+          x => x.symbol === position.symbol
+        );
+
+        if (
+          item?.analysis.signal === "SAT" &&
+          item.analysis.confidence >= CONFIG.minConfidence
+        ) {
+          reason = "STRONG_SELL_SIGNAL";
+        }
+      }
+
+      if (reason) {
+        closePosition(position, price, reason);
+      }
+    }
+
+    // Günlük toplam öz sermaye düşüşünü kontrol et.
+    const dailyLoss = state.daily.startEquity - equity(prices);
+
+    if (dailyLoss >= state.daily.startEquity * CONFIG.dailyLossLimit) {
+      for (const position of [...state.positions]) {
+        const price = prices[position.instId];
+        if (Number.isFinite(price) && price > 0) {
+          closePosition(position, price, "DAILY_LOSS_LIMIT");
+        }
+      }
+
+      state.daily.halted = true;
+      state.enabled = false;
+    }
+
+    // Yeni alımlar.
+    if (
+      state.enabled &&
+      !state.daily.halted &&
+      state.positions.length < CONFIG.maxPositions
+    ) {
+      for (const item of successful) {
+        const { symbol, instId, analysis } = item;
+
+        if (state.positions.some(p => p.symbol === symbol)) continue;
+
+        const price = prices[instId];
+
+        if (
+          analysis.signal === "AL" &&
+          analysis.confidence >= CONFIG.minConfidence &&
+          Number.isFinite(price) &&
+          price > 0
+        ) {
+          openPosition(
+            symbol,
+            instId,
+            price,
+            analysis.confidence
+          );
+          break;
+        }
+      }
+    }
+
+    lastRun = new Date().toISOString();
+    lastError = null;
+    await saveState();
+
+  } catch (error) {
+    lastError = error.message;
+    console.error("ALYA ENGINE:", error.message);
+  } finally {
+    busy = false;
+  }
+}
+
+function summary() {
+  const positions = state.positions.map(p => ({
+    ...p,
+    unrealizedPnl:
+      (p.lastPrice - p.entryPrice) * p.quantity -
+      p.entryFee -
+      p.lastPrice * p.quantity * CONFIG.feeRate
+  }));
+
+  return {
+    ok: true,
+    mode: "paper-only",
+    liveTrading: false,
+    engine: {
+      running,
+      enabled: state.enabled,
+      busy,
+      pollSeconds: CONFIG.pollMs / 1000,
+      lastRun,
+      lastError
+    },
+    settings: CONFIG,
+    account: {
+      balance: state.balance,
+      equity: equity(),
+      realizedPnl: state.realizedPnl,
+      openPositions: positions.length,
+      dailyHalted: state.daily.halted
+    },
+    positions,
+    recentTrades: state.trades.slice(0, 30)
+  };
+}
+
+// HEALTH
 app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
     service: "ALYA TRADER AI",
-    mode: "paper-only",
     provider: "OKX",
-    liveTrading: false
+    mode: "paper-only",
+    liveTrading: false,
+    pollSeconds: CONFIG.pollMs / 1000
   });
 });
 
+// MARKET
 app.get("/api/market", async (req, res) => {
   try {
-    const symbol = String(
-      req.query.symbol || "BTCUSDT"
-    ).toUpperCase();
+    const symbol = String(req.query.symbol || "BTCUSDT").toUpperCase();
+    const interval = String(req.query.interval || "15m");
 
-    const interval = String(
-      req.query.interval || "15m"
-    );
-
-    if (!symbols[symbol]) {
-      return res.status(400).json({
-        error: "Desteklenmeyen kripto para."
-      });
+    if (!SYMBOLS[symbol] || !INTERVALS[interval]) {
+      return res.status(400).json({ error: "Geçersiz coin veya zaman aralığı." });
     }
 
-    if (!intervals[interval]) {
-      return res.status(400).json({
-        error: "Desteklenmeyen zaman aralığı."
-      });
-    }
+    const candles = await getCandles(SYMBOLS[symbol], interval);
 
-    const candles = await getMarket(symbol, interval);
-
-    const closes = candles.map(c => c.close);
-    const volumes = candles.map(c => c.volume);
-
-    const price = closes.at(-1);
-    const previous = closes.at(-2);
-
-    const ema9 = ema(closes, 9);
-    const ema21 = ema(closes, 21);
-    const currentRsi = rsi(closes);
-
-    const avgVolume = volumes
-      .slice(-21, -1)
-      .reduce((a, b) => a + b, 0) / 20;
-
-    const volumeRatio = avgVolume
-      ? volumes.at(-1) / avgVolume
-      : 0;
-
-    const changePct =
-      ((price - previous) / previous) * 100;
-
-    let signal = "BEKLE";
-    let explanation = "Yeterli AL veya SAT koşulu oluşmadı.";
-
-    if (
-      ema9 > ema21 &&
-      currentRsi >= 50 &&
-      currentRsi < 70 &&
-      volumeRatio > 0.8
-    ) {
-      signal = "AL";
-      explanation = "Trend ve momentum olumlu. Sanal işlem adayı.";
-    } else if (
-      ema9 < ema21 &&
-      currentRsi < 50
-    ) {
-      signal = "SAT";
-      explanation = "Trend zayıf. Sanal pozisyon çıkışını değerlendir.";
-    }
-const quality = getSignalQuality({
-  signal,
-  rsiValue: currentRsi,
-  ema9Value: ema9,
-  ema21Value: ema21,
-  volumeRatio,
-  changePct,
-  price
-});
     res.json({
       ok: true,
       provider: "OKX",
       symbol,
       interval,
-      price,
-      changePct,
-      rsi: currentRsi,
-      ema9,
-      ema21,
-      volumeRatio,
-      signal,
-      explanation,
-      confidence: quality.confidence,
-signalStrength: quality.strength,
+      ...analyze(candles),
       candles,
-      updatedAt: new Date().toISOString(),
       mode: "paper-only",
-      liveTrading: false
+      liveTrading: false,
+      updatedAt: new Date().toISOString()
     });
 
   } catch (error) {
-    console.error("ALYA MARKET ERROR:", error.message);
-
     res.status(502).json({
       error: "Piyasa verisi alınamadı.",
       detail: error.message
@@ -282,180 +580,96 @@ signalStrength: quality.strength,
   }
 });
 
+// COIN SCAN
 app.get("/api/scan", async (req, res) => {
   try {
     const interval = String(req.query.interval || "15m");
 
-    if (!intervals[interval]) {
-      return res.status(400).json({
-        error: "Desteklenmeyen zaman aralığı."
-      });
+    if (!INTERVALS[interval]) {
+      return res.status(400).json({ error: "Geçersiz zaman aralığı." });
     }
 
-    // OKX üzerindeki spot USDT paritelerini al.
-    const tickerUrl = new URL(
-      "https://www.okx.com/api/v5/market/tickers"
-    );
-    tickerUrl.searchParams.set("instType", "SPOT");
-
-    const tickerResponse = await fetch(tickerUrl, {
-      headers: { Accept: "application/json" },
-      signal: AbortSignal.timeout(12000)
-    });
-
-    if (!tickerResponse.ok) {
-      throw new Error("OKX coin listesi alınamadı.");
-    }
-
-    const tickerResult = await tickerResponse.json();
-
-    if (tickerResult.code !== "0") {
-      throw new Error("OKX ticker hatası.");
-    }
-
-    const excluded = [
-      "USDC", "USDT", "DAI", "FDUSD",
-      "TUSD", "USDE", "USDS"
-    ];
-
-    const tickers = tickerResult.data
-      .filter(t => {
-        const parts = t.instId.split("-");
-        return parts.length === 2 &&
-          parts[1] === "USDT" &&
-          !excluded.includes(parts[0]) &&
-          Number(t.volCcy24h) > 0;
-      })
-      .sort((a, b) =>
-        Number(b.volCcy24h) - Number(a.volCcy24h)
-      )
-      .slice(0, 10);
-
-    // En yüksek hacimli 10 coini analiz et.
-    const scans = await Promise.allSettled(
-      tickers.map(async ticker => {
-        const url = new URL(
-          "https://www.okx.com/api/v5/market/candles"
-        );
-
-        url.search = new URLSearchParams({
-          instId: ticker.instId,
-          bar: intervals[interval],
-          limit: "100"
-        });
-
-        const response = await fetch(url, {
-          headers: { Accept: "application/json" },
-          signal: AbortSignal.timeout(12000)
-        });
-
-        if (!response.ok) {
-          throw new Error("Mum verisi alınamadı.");
-        }
-
-        const result = await response.json();
-
-        if (result.code !== "0" ||
-            !Array.isArray(result.data) ||
-            result.data.length < 30) {
-          throw new Error("Yetersiz mum verisi.");
-        }
-
-        const candles = result.data.reverse();
-        const closes = candles.map(c => Number(c[4]));
-        const volumes = candles.map(c => Number(c[5]));
-
-        const price = closes.at(-1);
-        const previous = closes.at(-2);
-        const ema9 = ema(closes, 9);
-        const ema21 = ema(closes, 21);
-        const currentRsi = rsi(closes);
-
-        const avgVolume = volumes
-          .slice(-21, -1)
-          .reduce((a, b) => a + b, 0) / 20;
-
-        const volumeRatio = avgVolume
-          ? volumes.at(-1) / avgVolume
-          : 0;
-
-        const changePct =
-          ((price - previous) / previous) * 100;
-
-        let signal = "BEKLE";
-        let explanation = "Net sinyal oluşmadı.";
-
-        if (
-          ema9 > ema21 &&
-          currentRsi >= 50 &&
-          currentRsi < 70 &&
-          volumeRatio > 0.8
-        ) {
-          signal = "AL";
-          explanation = "Yükseliş trendi ve hacim desteği.";
-        } else if (
-          ema9 < ema21 &&
-          currentRsi < 50
-        ) {
-          signal = "SAT";
-          explanation = "Düşüş trendi tespit edildi.";
-        }
-const quality = getSignalQuality({
-  signal,
-  rsiValue: currentRsi,
-  ema9Value: ema9,
-  ema21Value: ema21,
-  volumeRatio,
-  changePct,
-  price
-});
-        return {
-          symbol: ticker.instId.replace("-", ""),
-          price,
-          changePct,
-          rsi: currentRsi,
-          ema9,
-          ema21,
-          volumeRatio,
-          signal,
-explanation,
-confidence: quality.confidence,
-signalStrength: quality.strength,
-volume24h: Number(ticker.volCcy24h)
-          
-    
-        };
+    const results = await Promise.allSettled(
+      Object.entries(SYMBOLS).map(async ([symbol, instId]) => {
+        const candles = await getCandles(instId, interval);
+        return { symbol, ...analyze(candles) };
       })
     );
 
-    const results = scans
-      .filter(item => item.status === "fulfilled")
-      .map(item => item.value)
-      .sort((a, b) => {
-        const rank = { AL: 0, SAT: 1, BEKLE: 2 };
-        return rank[a.signal] - rank[b.signal];
-      });
+    const data = results
+      .filter(x => x.status === "fulfilled")
+      .map(x => x.value)
+      .sort((a, b) => b.confidence - a.confidence);
 
     res.json({
       ok: true,
       provider: "OKX",
       interval,
-      scanned: results.length,
-      requested: tickers.length,
-      results,
-      updatedAt: new Date().toISOString(),
+      scanned: data.length,
+      requested: Object.keys(SYMBOLS).length,
+      results: data,
       mode: "paper-only",
       liveTrading: false
     });
 
   } catch (error) {
-    console.error("ALYA SCAN ERROR:", error.message);
-
     res.status(502).json({
       error: "Coin taraması yapılamadı.",
       detail: error.message
     });
   }
+});
+
+// PAPER ACCOUNT
+app.get("/api/paper/status", (_req, res) => {
+  res.json(summary());
+});
+
+// ENABLE
+app.post("/api/paper/enable", async (_req, res) => {
+  if (state.daily.halted) {
+    return res.status(409).json({
+      ok: false,
+      error: "Günlük zarar limiti doldu. Yeni gün başlamadan motor açılamaz."
+    });
+  }
+
+  state.enabled = true;
+  await saveState();
+
+  res.json(summary());
+});
+
+// PAUSE: Açık pozisyonlar izlenmeye devam eder.
+app.post("/api/paper/pause", async (_req, res) => {
+  state.enabled = false;
+  await saveState();
+
+  res.json({
+    ok: true,
+    message: "Yeni alımlar durduruldu. Açık pozisyonlar izlenmeye devam edecek.",
+    ...summary()
+  });
+});
+
+// RESET
+app.post("/api/paper/reset", async (req, res) => {
+  if (state.positions.length) {
+    return res.status(409).json({
+      error: "Açık pozisyon varken hesap sıfırlanamaz."
+    });
+  }
+
+  if (req.body?.confirm !== "RESET-PAPER-ACCOUNT") {
+    return res.status(400).json({
+      error: "Sıfırlama onayı gerekli."
+    });
+  }
+
+  state = initialState();
+  await saveState();
+
+  res.json(summary());
 });
 
 app.get("/api/news-status", (_req, res) => {
@@ -469,6 +683,15 @@ app.get("/", (_req, res) => {
   res.sendFile(path.join(__dirname, "public", "index.html"));
 });
 
+await loadState();
+
 app.listen(PORT, "0.0.0.0", () => {
   console.log("ALYA TRADER AI running on port " + PORT);
+
+  running = true;
+
+  // İlk kontrol hemen, sonraki kontroller 20 saniyede bir.
+  engineCycle();
+  const timer = setInterval(engineCycle, CONFIG.pollMs);
+  timer.unref?.();
 });
